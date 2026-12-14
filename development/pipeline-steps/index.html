@@ -86,7 +86,7 @@
     <li><a href=".." class="icon icon-home" aria-label="Docs"></a></li>
       <li class="breadcrumb-item active">Pipeline Steps</li>
     <li class="wy-breadcrumbs-aside">
-          <a href="https://github.com/TheBoutrosLab/pipeline-search-ProteomicMSMS/blob/57e522cc85c1ba4de1a6ef3213134ce67f581819/README.md" class="icon icon-github"> Edit on GitHub</a>
+          <a href="https://github.com/TheBoutrosLab/pipeline-search-ProteomicMSMS/blob/d9ad7123139c6135ee2b1dc415c1c3d68126a1d9/README.md" class="icon icon-github"> Edit on GitHub</a>
     </li>
   </ul>
   <hr/>
@@ -109,7 +109,8 @@
   M --&gt; O
 </code></pre>
 <p>When <code>reindex_mzml</code> is enabled, the pipeline assigns unique scan numbers across each sample's fractions before searching. It preserves Thermo native ID syntax (<code>controllerType=0 controllerNumber=1 scan=N</code>) and writes <code>scan=N</code> for other input formats. Scan numbers may repeat between samples. The reindexed mzML files can also be used by downstream quantification.</p>
-<p>For each selected engine, <code>create_json_*</code> serializes its nested tool configuration, <code>create_ini_*</code> writes an OpenMS INI, and <code>search_database_*</code> searches each fraction. <code>merge_idxml</code> combines fractions separately for each sample, and <code>export_mzTab</code> optionally exports each merged file. MSFragger can also run <code>fix_msfragger_spectrum_refs</code> before merging. Its fraction idXML files are then annotated with FAIMS compensation voltage from the matching mzML spectra; non-FAIMS files pass through unchanged. FAIMS runs fail if an identification's spectrum reference is missing or ambiguous, its voltage is unavailable, or an existing <code>FAIMS_CV</code> conflicts with the mzML.</p>
+<p>For each selected engine, <code>create_json_*</code> serializes its nested tool configuration, <code>create_ini_*</code> writes an OpenMS INI, and <code>search_database_*</code> searches each fraction. <code>merge_idxml</code> combines fractions separately for each sample, and <code>export_mzTab</code> optionally exports each merged file.</p>
+<p>After the optional <code>fix_msfragger_spectrum_refs</code> step, <code>annotate_idXML</code> detects FAIMS and inverse reduced ion mobility in the searched mzML. It adds <code>FAIMS_CV</code> and fills missing or invalid <code>IM</code> from the matched MS/MS spectrum. The step preserves valid existing <code>IM</code> and reports coverage for each fraction. Missing or ambiguous spectrum references fail annotation when either mobility type is present. FAIMS also requires an available voltage that agrees with any existing <code>FAIMS_CV</code>. Fractions without either mobility type pass through unchanged.</p>
 <hr />
               
             </div>
