@@ -5,6 +5,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Rename the MSFragger fraction annotation process to `annotate_idXML` and use the `_annotated.idXML` suffix.
+
+### Fixed
+
+- Recover missing precursor ion mobility in MSFragger idXML from the searched mzML before merging fractions.
+
 ## [1.1.3] - 2026-11-20
 
 ### Changed

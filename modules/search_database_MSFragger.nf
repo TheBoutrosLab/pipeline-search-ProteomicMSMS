@@ -70,8 +70,8 @@ process fix_msfragger_spectrum_refs {
         """
 }
 
-/** Add the source scan's FAIMS compensation voltage to MSFragger peptide IDs. */
-process annotate_idXML_FAIMS {
+/** Add FAIMS compensation voltage and precursor ion mobility from searched mzML. */
+process annotate_idXML {
     containerOptions params.project_script_mount_options
     container params.docker_image_pyopenms
 
@@ -84,10 +84,10 @@ process annotate_idXML_FAIMS {
         tuple val(sample), path(output_idxml)
 
     script:
-        output_idxml = "${input_idxml.baseName}_FAIMS.idXML"
+        output_idxml = "${input_idxml.baseName}_annotated.idXML"
         """
         set -euo pipefail
-        python ${projectDir}/src/AnnotateMSFraggerFAIMSCV.py \\
+        python ${projectDir}/src/AnnotateIdXML.py \\
             --input-mzml ${mzml} \\
             --input-idxml ${input_idxml} \\
             --output-idxml ${output_idxml}
@@ -107,7 +107,7 @@ workflow workflow_search_database_MSFragger {
         } else {
             idxml = search_database_MSFragger.out.map { sample, mzml, id, pep -> tuple(sample, mzml, id) }
         }
-        annotate_idXML_FAIMS(idxml)
-        merge_idxml(annotate_idXML_FAIMS.out.groupTuple(), 'MSFragger')
+        annotate_idXML(idxml)
+        merge_idxml(annotate_idXML.out.groupTuple(), 'MSFragger')
         if (params.export_mzTab) export_mzTab(merge_idxml.out)
 }
