@@ -198,7 +198,7 @@
                 }
             }
         },
-        "annotate_idXML_FAIMS": {
+        "annotate_idXML": {
             "cpus": {
                 "min": 1,
                 "fraction": 0.1,

@@ -1,8 +1,4 @@
-"""Add missing spectrum-derived UserParams to MSFragger peptide IDs.
-
-Currently only FAIMS_CV is transferred from mzML to idXML. Spectrum peak arrays
-are not loaded, and non-FAIMS idXML is copied without rewriting it.
-"""
+"""Add FAIMS compensation voltage and precursor ion mobility to MSFragger idXML."""
 # pylint: disable=no-name-in-module
 
 import argparse
@@ -27,6 +23,7 @@ class PSMSpectrumAnnotator:
         self.duplicate_ids = set()
         self.faims_cv_by_id = {}
         self.has_faims = False
+        self.has_im = False
         self.loaded = False
 
     def load(self):
@@ -47,6 +44,7 @@ class PSMSpectrumAnnotator:
         self.duplicate_ids = set()
         self.faims_cv_by_id = {}
         self.has_faims = False
+        self.has_im = False
         self.index_spectra()
         self.loaded = True
 
@@ -56,7 +54,7 @@ class PSMSpectrumAnnotator:
         return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
     def index_spectra(self):
-        """Index spectra by native ID and track explicit or inherited FAIMS CV."""
+        """Index spectra by native ID and detect the mobility fields present."""
         last_voltage = None
         for spectrum in self.experiment:
             native_id = self.as_text(spectrum.getNativeID())
@@ -66,13 +64,17 @@ class PSMSpectrumAnnotator:
                 self.duplicate_ids.add(native_id)
             self.spectra_by_id[native_id] = spectrum
 
-            if spectrum.getDriftTimeUnit() == DriftTimeUnit.FAIMS_COMPENSATION_VOLTAGE:
+            unit = spectrum.getDriftTimeUnit()
+            ms_level = spectrum.getMSLevel()
+            if unit == DriftTimeUnit.VSSC and ms_level > 1:
+                self.has_im = True
+            if unit == DriftTimeUnit.FAIMS_COMPENSATION_VOLTAGE:
                 self.has_faims = True
                 voltage = float(spectrum.getDriftTime())
                 if not math.isfinite(voltage):
                     raise ValueError(f"Invalid FAIMS voltage on spectrum {native_id!r}")
                 last_voltage = voltage
-            elif spectrum.getMSLevel() > 1:
+            elif ms_level > 1:
                 voltage = last_voltage
             else:
                 voltage = None
@@ -88,17 +90,17 @@ class PSMSpectrumAnnotator:
             )
         if reference in self.duplicate_ids:
             raise ValueError(f"Ambiguous spectrum_reference {reference!r} in {self.mzml_path}")
-        try:
-            return reference, self.spectra_by_id[reference]
-        except KeyError as error:
-            raise ValueError(
-                f"Unresolved spectrum_reference {reference!r} in {self.mzml_path}"
-            ) from error
-
-    def annotate_faims_cv(self, peptide, reference, spectrum):
-        """Write or verify the FAIMS_CV UserParam for one matched spectrum."""
+        spectrum = self.spectra_by_id.get(reference)
+        if spectrum is None:
+            raise ValueError(f"Unresolved spectrum_reference {reference!r} in {self.mzml_path}")
         if spectrum.getMSLevel() < 2:
-            raise ValueError(f"Identification references non-MS2 spectrum {reference!r}")
+            raise ValueError(
+                f"Identification references non-MS/MS spectrum {reference!r} in {self.mzml_path}"
+            )
+        return reference, spectrum
+
+    def annotate_faims_cv(self, peptide, reference):
+        """Write or verify the FAIMS_CV UserParam for one matched spectrum."""
         voltage = self.faims_cv_by_id[reference]
         if voltage is None:
             raise ValueError(
@@ -114,23 +116,57 @@ class PSMSpectrumAnnotator:
         peptide.setMetaValue("FAIMS_CV", voltage)
         return True
 
+    @staticmethod
+    def valid_im(value):
+        """Check whether a metadata value represents finite, positive mobility."""
+        try:
+            mobility = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return math.isfinite(mobility) and mobility > 0
+
+    def annotate_im(self, peptide, spectrum):
+        """Fill missing IM from this spectrum's inverse reduced mobility (MS:1002815)."""
+        if spectrum.getDriftTimeUnit() != DriftTimeUnit.VSSC:
+            return False
+        mobility = float(spectrum.getDriftTime())
+        if not self.valid_im(mobility):
+            return False
+        peptide.setMetaValue("IM", mobility)
+        return True
+
     def annotate(self, output_path):
-        """Annotate every FAIMS PSM, then write a valid idXML."""
+        """Annotate matched peptide identifications and report fraction IM coverage."""
         if not self.loaded:
             raise RuntimeError("Call load() before annotate()")
-        if not self.has_faims:
-            shutil.copyfile(self.idxml_path, output_path)
-            return 0
 
-        added = 0
+        added_faims = 0
+        added_im = 0
+        existing_im = 0
         for index, peptide in enumerate(self.peptide_ids):
+            has_valid_im = (peptide.metaValueExists("IM")
+                            and self.valid_im(peptide.getMetaValue("IM")))
+            existing_im += has_valid_im
+            if not (self.has_faims or self.has_im):
+                continue
             reference, spectrum = self.resolve_spectrum(peptide)
-            changed = self.annotate_faims_cv(peptide, reference, spectrum)
-            if changed:
+            faims_added = self.has_faims and self.annotate_faims_cv(peptide, reference)
+            im_added = self.has_im and not has_valid_im and self.annotate_im(peptide, spectrum)
+            if faims_added or im_added:
                 self.peptide_ids[index] = peptide
-                added += 1
-        IdXMLFile().store(output_path, self.protein_ids, self.peptide_ids)
-        return added
+                added_faims += faims_added
+                added_im += im_added
+
+        if added_faims or added_im:
+            IdXMLFile().store(output_path, self.protein_ids, self.peptide_ids)
+        else:
+            shutil.copyfile(self.idxml_path, output_path)
+
+        total = len(self.peptide_ids)
+        covered = existing_im + added_im
+        print(f"{self.idxml_path}: IM coverage {covered}/{total} peptide identifications "
+              f"({existing_im} preserved, {added_im} recovered, {total - covered} missing)")
+        print(f"Added FAIMS_CV to {added_faims} peptide identifications")
 
 
 def main():
@@ -142,8 +178,7 @@ def main():
     args = parser.parse_args()
     annotator = PSMSpectrumAnnotator(args.input_idxml, args.input_mzml)
     annotator.load()
-    added = annotator.annotate(args.output_idxml)
-    print(f"Added FAIMS_CV to {added} peptide identifications")
+    annotator.annotate(args.output_idxml)
 
 
 if __name__ == "__main__":
